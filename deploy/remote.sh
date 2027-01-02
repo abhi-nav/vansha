@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs on the server; started by deploy.sh. Usage: remote.sh DOMAIN
-# Everything it creates: ~/vansha, two containers and a volume named vansha, and one nginx site.
+# Everything it creates: ~/vansha, one container named vansha, one nginx site, and the database vansha (see db.sh).
 set -euo pipefail
 umask 077
 DOMAIN=$1
@@ -28,7 +28,7 @@ fi
 if [ ! -f .env ]; then
   say "First run: creating passwords and picking a free port"
   port=4010
-  while ss -tlnH "sport = :$port" | grep -q .; do port=$((port + 1)); done
+  while ss -tlnH "sport = :$port" | grep -q . || grep -qsx "HOST_PORT=$port" "$HOME"/*/.env; do port=$((port + 1)); done
   printf 'DB_PASSWORD=%s\nHOST_PORT=%s\n' "$(openssl rand -hex 24)" "$port" > .env
 fi
 [ -f app.env ] || printf 'JWT_SECRET=%s\nKEY_ENCRYPTION_SECRET=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > app.env
@@ -39,8 +39,8 @@ mv app.env.new app.env
 port=$(sed -n 's/^HOST_PORT=//p' .env)
 
 say "Building and starting the app"
+if [ -f root-db.done ]; then bash db.sh backup; else bash db.sh make; fi
 compose build --quiet app
-compose up -d --wait db
 if [ -f transfer.json ]; then
   say "Copying your accounts and trees"
   compose run --rm -T --no-deps app node dist/transfer.js import < transfer.json || echo "The data already on the server was kept as it is."

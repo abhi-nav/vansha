@@ -7,7 +7,7 @@ A web app for building a family tree and sharing it with relatives.
 - **Five views**: tree, sideways, circle, foldable outline, sortable list (the view is kept in the address, `?view=circle`)
 - **Sharing**: invite relatives by email into your family space (organization) as **viewer** or **editor**; optional public view-only link
 - **Email**: address confirmation, emailed invitations, password reset
-- **Assistant**: suggestions and how-to answers for everyone; with a personal OpenAI or Anthropic key it answers freely and adds people from a sentence
+- **Assistant**: suggestions and how-to answers for everyone; with a personal OpenAI, Anthropic or OpenRouter key it answers freely and adds people from a sentence
 - **Import / export**: `.json`, including FamTreeMaker-style exports with photos
 - **Recent changes** log per tree
 
@@ -65,22 +65,24 @@ Without SMTP the app still runs: emails are printed in the server log, invitatio
 
 ## AI keys
 
-There is no server-wide AI key. Each person can save one key (OpenAI or Anthropic) under **AI settings**, and it is used for them in every tree. The owner of a tree can also switch on **Let members use my AI key** for that tree. Who answers, in order:
+There is no server-wide AI key. Each person can save one key (OpenAI, Anthropic or OpenRouter) under **AI settings**, and it is used for them in every tree. The owner of a tree can also switch on **Let members use my AI key** for that tree. Who answers, in order:
 
 1. the person's own key
 2. the tree owner's key, if the owner shares it for this tree
 3. nobody: the assistant stays in guide mode (tips and how-to answers)
 
-Keys are checked with the provider when saved, stored encrypted (AES-256-GCM, `KEY_ENCRYPTION_SECRET`) and never sent back to a browser. Removing a key also ends its sharing. Viewers can ask questions but the assistant cannot change anything for them. The OpenAI side uses the Responses API with `store: false`.
+Keys are checked with the provider when saved, stored encrypted (AES-256-GCM, `KEY_ENCRYPTION_SECRET`) and never sent back to a browser. Removing a key also ends its sharing. Viewers can ask questions but the assistant cannot change anything for them. The OpenAI side uses the Responses API with `store: false`. OpenRouter passes the tree's names, dates and links on to the maker of the chosen model; which makers may keep data is set in the OpenRouter account.
 
 ## Deploy to a server
 
 ```bash
-bash deploy.sh tree.example.com --with-data   # first time, bringing this computer's accounts and trees
-bash deploy.sh tree.example.com               # every update after that
+bash deploy.sh setup tree.example.com --with-data   # first time, bringing this computer's accounts and trees
+bash deploy.sh                                      # every update after that
+bash deploy.sh status                               # is it up?
+bash deploy.sh logs                                 # follow the app logs
 ```
 
-The app is built here and sent over SSH to `ubuntu@130.210.118.186` (set `DEPLOY_SERVER` to use another). The server needs Docker with Compose, nginx, certbot and about 1.5 GB of free disk; the domain must already point to it. On the server it creates:
+The app is built here and sent over SSH to `ubuntu@130.210.118.186` (set `DEPLOY_SERVER` to use another). `setup` saves the domain in `deploy/server.env`, so it is only needed once. The server needs Docker with Compose, nginx, certbot and about 1.5 GB of free disk; the domain must already point to it. On the server it creates:
 
 - `~/vansha` with the app, its settings and generated passwords
 - two containers, `vansha-app-1` (reachable only from the server itself, port 4010 or the next free one) and `vansha-db-1` (its own Postgres, reachable only by the app)
@@ -104,7 +106,7 @@ server/   Node + Express + TypeScript, Postgres (pg)
   src/trees.ts      people / relationship rules, suggestions
   src/importer.ts   JSON import
   src/assistant.ts  guide mode + AI tool loop
-  src/providers.ts  OpenAI and Anthropic requests
+  src/providers.ts  OpenAI, Anthropic and OpenRouter requests
   src/secrets.ts    encryption of saved AI keys
   src/mailer.ts     SMTP sending and email templates
   src/db.ts         connection, schema
@@ -143,7 +145,7 @@ A person and their partner sit side by side; their children hang from the point 
 
 - The schema is created with `CREATE TABLE IF NOT EXISTS` at start-up. There is no migration tool yet; add one before changing tables on a live database.
 - A child can have at most two recorded parents.
-- The AI assistant path is covered by tests against stubbed OpenAI and Anthropic APIs, not the live ones.
+- The AI assistant path is covered by tests against stubbed OpenAI, Anthropic and OpenRouter APIs, not the live ones.
 - Use of a shared AI key is rate-limited but has no monthly budget. Set a spending limit in the provider's console.
 - Backups of the live database are not automatic yet.
 

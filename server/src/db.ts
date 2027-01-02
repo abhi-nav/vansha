@@ -130,12 +130,28 @@ CREATE INDEX IF NOT EXISTS activity_tree ON activity(tree_id, id DESC);
 -- one AI key per person, encrypted by the server before it is stored
 CREATE TABLE IF NOT EXISTS ai_keys (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  provider TEXT NOT NULL CHECK (provider IN ('openai','anthropic')),
+  provider TEXT NOT NULL,
   model TEXT NOT NULL,
   key_sealed TEXT NOT NULL,
   last4 TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- replaced on every start, so databases made before a provider was added accept it too
+ALTER TABLE ai_keys DROP CONSTRAINT IF EXISTS ai_keys_provider_check;
+ALTER TABLE ai_keys ADD CONSTRAINT ai_keys_provider_check CHECK (provider IN ('openai','anthropic','openrouter'));
+-- each person's own conversation with the assistant, per tree
+CREATE TABLE IF NOT EXISTS assistant_messages (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  tree_id TEXT NOT NULL REFERENCES trees(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  content TEXT NOT NULL,
+  -- what was really changed in the tree by this reply
+  actions JSONB NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS assistant_messages_chat ON assistant_messages(tree_id, user_id, id DESC);
 -- the tree owner decides whether members may use the assistant with the owner's key
 ALTER TABLE trees ADD COLUMN IF NOT EXISTS ai_shared BOOLEAN NOT NULL DEFAULT FALSE;
 `;

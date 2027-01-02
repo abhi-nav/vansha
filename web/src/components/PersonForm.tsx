@@ -63,7 +63,7 @@ export function PersonForm({ initial, submitLabel, otherParentChoices, onSubmit,
           </span>
         </button>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void pickPhoto(e.target.files?.[0])} />
-        <div className="grid flex-1 grid-cols-2 gap-3">
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3">
           <div>
             <label className="label" htmlFor="pf-first">First name</label>
             <input id="pf-first" className="input" value={d.firstName} onChange={(e) => set('firstName', e.target.value)} maxLength={80} autoComplete="off" />
@@ -75,7 +75,7 @@ export function PersonForm({ initial, submitLabel, otherParentChoices, onSubmit,
         </div>
       </div>
       {d.photo && (
-        <button type="button" className="-mt-2 text-xs text-ink-mute underline hover:text-clay-600" onClick={() => set('photo', '')}>
+        <button type="button" className="-mt-2 py-1 text-xs text-ink-mute underline hover:text-clay-600" onClick={() => set('photo', '')}>
           Remove photo
         </button>
       )}
@@ -90,7 +90,7 @@ export function PersonForm({ initial, submitLabel, otherParentChoices, onSubmit,
               role="radio"
               aria-checked={d.gender === g.value}
               onClick={() => set('gender', g.value)}
-              className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${d.gender === g.value ? 'bg-white text-ink shadow-card' : 'text-ink-soft hover:text-ink'}`}
+              className={`rounded-md px-1 py-2.5 text-xs font-medium transition-colors sm:px-2 sm:py-1.5 ${d.gender === g.value ? 'bg-white text-ink shadow-card' : 'text-ink-soft hover:text-ink'}`}
             >
               {g.label}
             </button>
@@ -105,7 +105,7 @@ export function PersonForm({ initial, submitLabel, otherParentChoices, onSubmit,
         </div>
         <div className="flex items-end pb-2">
           <label className="flex cursor-pointer items-center gap-2 text-sm text-ink-soft">
-            <input type="checkbox" className="h-4 w-4 rounded border-sand-300 accent-forest-500" checked={!d.isLiving} onChange={(e) => { set('isLiving', !e.target.checked); if (e.target.checked) setMore(true); }} />
+            <input type="checkbox" className="h-5 w-5 shrink-0 sm:h-4 sm:w-4 rounded border-sand-300 accent-forest-500" checked={!d.isLiving} onChange={(e) => { set('isLiving', !e.target.checked); if (e.target.checked) setMore(true); }} />
             Has passed away
           </label>
         </div>
@@ -123,7 +123,7 @@ export function PersonForm({ initial, submitLabel, otherParentChoices, onSubmit,
         </div>
       )}
 
-      <button type="button" onClick={() => setMore((m) => !m)} className="flex items-center gap-1 text-xs font-medium text-forest-600 hover:text-forest-700" aria-expanded={more}>
+      <button type="button" onClick={() => setMore((m) => !m)} className="flex items-center gap-1 py-1 text-xs font-medium text-forest-600 hover:text-forest-700" aria-expanded={more}>
         <ChevronDown size={14} className={`transition-transform ${more ? 'rotate-180' : ''}`} /> {more ? 'Fewer details' : 'More details'}
       </button>
       {more && (
@@ -134,7 +134,7 @@ export function PersonForm({ initial, submitLabel, otherParentChoices, onSubmit,
               <input id="pf-death" className="input" value={d.deathDate} onChange={(e) => set('deathDate', e.target.value)} placeholder="Year or date" maxLength={40} />
             </div>
           )}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label" htmlFor="pf-place">Birthplace</label>
               <input id="pf-place" className="input" value={d.birthPlace} onChange={(e) => set('birthPlace', e.target.value)} maxLength={120} />
@@ -152,9 +152,9 @@ export function PersonForm({ initial, submitLabel, otherParentChoices, onSubmit,
       )}
 
       <ErrorNote>{error}</ErrorNote>
-      <div className="flex justify-end gap-2 pt-1">
-        <button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button>
-        <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
+      <div className="flex gap-2 pt-1 sm:justify-end">
+        <button type="button" className="btn-ghost max-sm:flex-1 max-sm:!py-2.5" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="btn-primary max-sm:flex-[2] max-sm:!py-2.5" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
       </div>
     </form>
   );

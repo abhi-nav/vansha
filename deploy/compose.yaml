@@ -1,46 +1,26 @@
 name: vansha
 
+# The database is "vansha" in the Postgres of the server itself (deploy/db.sh makes it). That only
+# accepts connections from the server, so the app shares the server's network.
 services:
-  db:
-    image: postgres:17-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: vansha
-      POSTGRES_DB: vansha
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?missing}
-    volumes:
-      - db:/var/lib/postgresql/data
-    # no ports: only the app can reach this database
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vansha -d vansha -h 127.0.0.1"]
-      interval: 3s
-      timeout: 3s
-      retries: 30
-    logging: &logs
-      driver: json-file
-      options: { max-size: "5m", max-file: "2" }
-
   app:
     build:
       context: ./app
     image: vansha-app
     init: true
     restart: unless-stopped
-    depends_on:
-      db: { condition: service_healthy }
+    network_mode: host
     env_file:
       - app.env
       - path: mail.env
         required: false
     environment:
       NODE_ENV: production
-      PORT: "4000"
-      TRUST_PROXY: "1"
-      DATABASE_URL: postgres://vansha:${DB_PASSWORD:?missing}@db:5432/vansha
-    ports:
+      PORT: "${HOST_PORT:?missing}"
       # nginx on this machine is the only way in
-      - "127.0.0.1:${HOST_PORT:?missing}:4000"
-    logging: *logs
-
-volumes:
-  db:
+      LISTEN_HOST: "127.0.0.1"
+      TRUST_PROXY: "1"
+      DATABASE_URL: postgres://vansha:${DB_PASSWORD:?missing}@127.0.0.1:${DB_PORT:?missing}/vansha
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }

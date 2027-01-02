@@ -3,8 +3,8 @@ import { ExternalLink, KeyRound } from 'lucide-react';
 import { api, errorText } from '../api';
 import { ErrorNote, Modal, Spinner, useToast } from './ui';
 
-export type Provider = 'openai' | 'anthropic';
-export const providerName: Record<Provider, string> = { openai: 'OpenAI', anthropic: 'Anthropic' };
+export type Provider = 'openai' | 'anthropic' | 'openrouter';
+export const providerName: Record<Provider, string> = { openai: 'OpenAI', anthropic: 'Anthropic', openrouter: 'OpenRouter' };
 interface SavedKey {
   provider: Provider;
   model: string;
@@ -21,7 +21,12 @@ export interface AiStatus {
 const about: Record<Provider, { maker: string; url: string; hint: string }> = {
   openai: { maker: 'GPT models', url: 'https://platform.openai.com/api-keys', hint: 'sk-…' },
   anthropic: { maker: 'Claude models', url: 'https://platform.claude.com/settings/keys', hint: 'sk-ant-…' },
+  openrouter: { maker: 'Many makers, one key', url: 'https://openrouter.ai/settings/keys', hint: 'sk-or-…' },
 };
+const prefixes: [RegExp, Provider][] = [[/^sk-or-/, 'openrouter'], [/^sk-ant-/, 'anthropic'], [/^sk-(proj|svcacct)-/, 'openai']];
+
+/** who receives the family's data, in words */
+export const sentTo = (p: Provider) => (p === 'openrouter' ? 'OpenRouter, which passes them to the maker of the chosen model' : providerName[p]);
 
 export function AiSettingsDialog({ onClose, onChanged, owned }: { onClose: () => void; onChanged?: () => void; owned?: { treeId: string; treeName: string } }) {
   const toast = useToast();
@@ -30,6 +35,7 @@ export function AiSettingsDialog({ onClose, onChanged, owned }: { onClose: () =>
   const [replacing, setReplacing] = useState(false);
   const [provider, setProvider] = useState<Provider>('openai');
   const [value, setValue] = useState('');
+  const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -54,6 +60,7 @@ export function AiSettingsDialog({ onClose, onChanged, owned }: { onClose: () =>
       setKey(out.key);
       setModels(out.models);
       setValue('');
+      setFilter('');
       setReplacing(false);
       toast(`${providerName[provider]} key works and is saved`);
       onChanged?.();
@@ -100,9 +107,17 @@ export function AiSettingsDialog({ onClose, onChanged, owned }: { onClose: () =>
               </div>
               <div>
                 <label className="label" htmlFor="ai-model">Model</label>
+                {models.length > 25 && (
+                  <input className="input mb-2" type="search" placeholder={`Search ${models.length} models, e.g. gemini or free`} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Search models" />
+                )}
                 <select id="ai-model" className="input" value={key.model} onChange={(e) => void pickModel(e.target.value)}>
-                  {[...new Set([key.model, ...models])].map((m) => <option key={m} value={m}>{m}</option>)}
+                  {[...new Set([key.model, ...models.filter((m) => filter.toLowerCase().split(/\s+/).every((w) => m.toLowerCase().includes(w)))])].map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
+                {key.provider === 'openrouter' && (
+                  <p className="mt-1.5 text-xs text-ink-mute">
+                    Prices differ a lot between models. <a className="font-medium text-forest-600 hover:underline" href="https://openrouter.ai/models?supported_parameters=tools" target="_blank" rel="noreferrer">Compare them on OpenRouter</a>
+                  </p>
+                )}
               </div>
               {owned && <AiShareToggle treeId={owned.treeId} treeName={owned.treeName} onChanged={onChanged} />}
               <ErrorNote>{error}</ErrorNote>
@@ -114,7 +129,7 @@ export function AiSettingsDialog({ onClose, onChanged, owned }: { onClose: () =>
           ) : (
             <form onSubmit={save} className="space-y-4">
               <p className="text-sm text-ink-soft">With your own key the assistant can answer freely and add people from a sentence. The provider bills your account for what you use.</p>
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="AI provider">
+              <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="AI provider">
                 {(Object.keys(about) as Provider[]).map((p) => (
                   <button key={p} type="button" role="radio" aria-checked={provider === p} onClick={() => setProvider(p)} className={`rounded-xl border p-3 text-left ${provider === p ? 'border-forest-500 bg-forest-50 ring-1 ring-forest-500' : 'border-sand-300 hover:bg-sand-100'}`}>
                     <span className="block text-sm font-semibold">{providerName[p]}</span>
@@ -124,11 +139,18 @@ export function AiSettingsDialog({ onClose, onChanged, owned }: { onClose: () =>
               </div>
               <div>
                 <label className="label" htmlFor="ai-key">{providerName[provider]} API key</label>
-                <input id="ai-key" className="input font-mono" type="password" autoComplete="off" spellCheck={false} placeholder={about[provider].hint} value={value} onChange={(e) => setValue(e.target.value)} />
+                <input id="ai-key" className="input font-mono" type="password" autoComplete="off" spellCheck={false} placeholder={about[provider].hint} value={value} onChange={(e) => {
+                    const v = e.target.value.trim();
+                    setValue(v);
+                    // most keys say where they come from
+                    const found = prefixes.find(([re]) => re.test(v));
+                    if (found) setProvider(found[1]);
+                  }}
+                />
                 <a className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-forest-600 hover:underline" href={about[provider].url} target="_blank" rel="noreferrer">Get a key from {providerName[provider]} <ExternalLink size={11} /></a>
               </div>
               <ErrorNote>{error}</ErrorNote>
-              <p className="text-xs text-ink-mute">Stored encrypted and never shown again, to you or anyone else. When you use the assistant, names, dates and links in the open tree are sent to {providerName[provider]}.</p>
+              <p className="text-xs text-ink-mute">Stored encrypted and never shown again, to you or anyone else. When you use the assistant, names, dates and links in the open tree are sent to {sentTo(provider)}.</p>
               <div className="flex justify-end gap-2">
                 <button type="button" className="btn-ghost" onClick={() => (key ? (setReplacing(false), setError('')) : onClose())}>Cancel</button>
                 <button className="btn-primary" disabled={busy || !value.trim()}>{busy ? 'Checking the key…' : 'Check and save'}</button>

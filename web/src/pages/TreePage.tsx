@@ -5,6 +5,7 @@ import { api, errorText } from '../api';
 import { useAuth } from '../auth';
 import { kinOf } from '../lib/family';
 import { emptyDraft, fullName, type Person, type PersonDraft, type RelationKind, type TreeData } from '../types';
+import { AiSettingsDialog } from '../components/AiSettings';
 import { AssistantPanel } from '../components/AssistantPanel';
 import { ListView } from '../components/ListView';
 import { OutlineView } from '../components/OutlineView';
@@ -14,7 +15,7 @@ import { ShareDialog } from '../components/ShareDialog';
 import { TreeCanvas, type CanvasHandle } from '../components/TreeCanvas';
 import { Logo, Modal, RoleBadge, Spinner, useToast } from '../components/ui';
 
-type Dialog = { kind: 'first' } | { kind: 'relative'; relation: RelationKind; to: Person } | { kind: 'edit'; person: Person } | { kind: 'share' } | { kind: 'activity' } | { kind: 'delete' } | null;
+type Dialog = { kind: 'first' } | { kind: 'relative'; relation: RelationKind; to: Person } | { kind: 'edit'; person: Person } | { kind: 'share' } | { kind: 'ai' } | { kind: 'activity' } | { kind: 'delete' } | null;
 
 const VIEWS = [
   { id: 'tree', label: 'Tree', icon: Network, turn: '', hint: 'Oldest generation at the top' },
@@ -43,6 +44,7 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false); // the search row on phones
 
   // the view is part of the address, so a link or a refresh opens the same one
   const [params, setParams] = useSearchParams();
@@ -77,12 +79,28 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
     return data.people.filter((p) => fullName(p).toLowerCase().includes(q)).slice(0, 8);
   }, [query, data]);
 
+  // on a phone the details open as a sheet over the lower part of the tree
+  const phone = () => window.matchMedia('(max-width: 639px)').matches;
   const goTo = (id: string) => {
     setSelectedId(id);
     setQuery('');
+    setSearching(false);
     // wait a frame so a freshly added card has a position
-    requestAnimationFrame(() => canvas.current?.centerOn(id));
+    requestAnimationFrame(() => canvas.current?.centerOn(id, { upper: phone() }));
   };
+  const pick = (id: string | null) => {
+    setSelectedId(id);
+    // keep the tapped card in view above the sheet
+    if (id && phone()) requestAnimationFrame(() => canvas.current?.centerOn(id, { upper: true, keepZoom: true }));
+  };
+  const hits = query.trim() ? (
+    <ul className="absolute inset-x-0 top-full z-40 mt-1 overflow-hidden rounded-xl border border-sand-200 bg-white py-1 shadow-pop sm:left-auto sm:w-72">
+      {matches.length === 0 && <li className="px-3 py-2 text-sm text-ink-mute">No one by that name</li>}
+      {matches.map((p) => (
+        <li key={p.id}><button className="block w-full truncate px-3 py-2.5 text-left text-sm hover:bg-sand-100 sm:py-2" onClick={() => goTo(p.id)}>{fullName(p)}</button></li>
+      ))}
+    </ul>
+  ) : null;
 
   if (error && !data) {
     return (
@@ -126,8 +144,8 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
   const relativeDraft = (relation: RelationKind, to: Person): PersonDraft => ({ ...emptyDraft, lastName: relation === 'partner' ? '' : to.lastName });
 
   return (
-    <div className="flex h-screen flex-col">
-      <header className="z-30 flex items-center gap-3 border-b border-sand-200 bg-white px-4 py-2.5">
+    <div className="app-screen flex flex-col">
+      <header className="z-30 flex items-center gap-1.5 border-b border-sand-200 bg-white px-2 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
         {isPublic ? (
           <Logo />
         ) : (
@@ -153,7 +171,7 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
               <h1 className={`truncate text-lg font-semibold leading-tight ${canEdit ? 'cursor-text rounded px-1 hover:bg-sand-100' : ''}`} title={canEdit ? 'Click to rename' : undefined} onClick={() => canEdit && setRenaming(data.tree.name)}>
                 {data.tree.name}
               </h1>
-              {!isPublic && <RoleBadge role={role} />}
+              {!isPublic && <span className="hidden shrink-0 sm:inline-flex"><RoleBadge role={role} /></span>}
               <span className="hidden truncate text-xs text-ink-mute md:block">{data.tree.orgName} · {data.people.length} {data.people.length === 1 ? 'person' : 'people'}</span>
             </div>
           )}
@@ -162,15 +180,11 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
         <div className="relative hidden sm:block">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-mute" />
           <input className="input w-56 !pl-9" placeholder="Find a person" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Find a person" onKeyDown={(e) => e.key === 'Enter' && matches[0] && goTo(matches[0].id)} />
-          {query.trim() && (
-            <ul className="absolute right-0 top-full z-40 mt-1 w-72 overflow-hidden rounded-xl border border-sand-200 bg-white py-1 shadow-pop">
-              {matches.length === 0 && <li className="px-3 py-2 text-sm text-ink-mute">No one by that name</li>}
-              {matches.map((p) => (
-                <li key={p.id}><button className="block w-full truncate px-3 py-2 text-left text-sm hover:bg-sand-100" onClick={() => goTo(p.id)}>{fullName(p)}</button></li>
-              ))}
-            </ul>
-          )}
+          {hits}
         </div>
+        {data.people.length > 0 && (
+          <button className={`btn-ghost !px-2.5 sm:hidden ${searching ? '!bg-sand-100 !text-ink' : ''}`} onClick={() => { setSearching((s) => !s); setQuery(''); }} aria-label="Find a person" aria-expanded={searching}><Search size={18} /></button>
+        )}
 
         {isPublic ? (
           <Link to="/signup" className="btn-primary">Build your own tree</Link>
@@ -185,6 +199,7 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
                   <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />
                   <div className="absolute right-0 top-full z-40 mt-1 w-52 overflow-hidden rounded-xl border border-sand-200 bg-white py-1 text-sm shadow-pop" onClick={() => setMenu(false)}>
                     <a className="flex items-center gap-2.5 px-3 py-2 hover:bg-sand-100" href={`/api/trees/${treeId}/export`}><Download size={15} /> Export as file</a>
+                    <button className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-sand-100" onClick={() => setDialog({ kind: 'ai' })}><Sparkles size={15} /> AI settings</button>
                     <button className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-sand-100" onClick={() => setDialog({ kind: 'activity' })}><History size={15} /> Recent changes</button>
                     {role === 'owner' ? (
                       <button className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-clay-600 hover:bg-clay-50" onClick={() => setDialog({ kind: 'delete' })}><Trash2 size={15} /> Delete tree</button>
@@ -204,26 +219,37 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
         )}
       </header>
 
+      {searching && (
+        <div className="relative z-30 border-b border-sand-200 bg-white px-3 py-2 sm:hidden">
+          <div className="relative">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-mute" />
+            <input className="input !pl-9 !pr-10" placeholder="Find a person" value={query} autoFocus onChange={(e) => setQuery(e.target.value)} aria-label="Find a person" enterKeyHint="search" onKeyDown={(e) => e.key === 'Enter' && matches[0] && goTo(matches[0].id)} />
+            <button className="absolute right-1 top-1/2 -translate-y-1/2 rounded-lg p-2 text-ink-mute" onClick={() => { setSearching(false); setQuery(''); }} aria-label="Close search"><X size={16} /></button>
+            {hits}
+          </div>
+        </div>
+      )}
+
       {data.people.length > 0 && (
-        <div className="z-20 flex items-center justify-between gap-3 border-b border-sand-200 bg-white px-4 py-1.5">
+        <div className="z-20 flex items-center justify-between gap-2 border-b border-sand-200 bg-white px-2 py-1.5 sm:gap-3 sm:px-4">
           <div className="flex gap-0.5 rounded-lg bg-sand-100 p-0.5" role="group" aria-label="View">
             {VIEWS.map((v) => (
-              <button key={v.id} onClick={() => setView(v.id)} aria-pressed={view === v.id} aria-label={v.label} title={v.hint} className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${view === v.id ? 'bg-white text-ink shadow-card' : 'text-ink-soft hover:text-ink'}`}>
+              <button key={v.id} onClick={() => setView(v.id)} aria-pressed={view === v.id} aria-label={v.label} title={v.hint} className={`flex items-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors sm:px-2.5 sm:py-1.5 ${view === v.id ? 'bg-white text-ink shadow-card' : 'text-ink-soft hover:text-ink'}`}>
                 <v.icon size={14} className={v.turn} /> <span className="hidden sm:inline">{v.label}</span>
               </button>
             ))}
           </div>
-          {canEdit && <button className="btn-ghost !px-3 !py-1.5 !text-xs" onClick={() => setDialog({ kind: 'first' })}><UserPlus size={14} /> Add a person</button>}
+          {canEdit && <button className="btn-ghost shrink-0 !px-2.5 !py-2 !text-xs sm:!px-3 sm:!py-1.5" onClick={() => setDialog({ kind: 'first' })}><UserPlus size={14} /> Add<span className="hidden min-[400px]:inline"> a person</span></button>}
         </div>
       )}
 
       <div className="relative flex-1 overflow-hidden">
         {view === 'outline' ? (
-          <OutlineView people={data.people} relationships={data.relationships} selectedId={selectedId} highlightIds={highlight} onSelect={setSelectedId} />
+          <OutlineView people={data.people} relationships={data.relationships} selectedId={selectedId} highlightIds={highlight} onSelect={pick} />
         ) : view === 'list' ? (
           <ListView people={data.people} relationships={data.relationships} selectedId={selectedId} highlightIds={highlight} onSelect={setSelectedId} />
         ) : (
-          <TreeCanvas key={view} mode={view} ref={canvas} people={data.people} relationships={data.relationships} selectedId={selectedId} highlightIds={highlight} onSelect={setSelectedId} />
+          <TreeCanvas key={view} mode={view} ref={canvas} people={data.people} relationships={data.relationships} selectedId={selectedId} highlightIds={highlight} onSelect={pick} />
         )}
 
         {data.people.length === 0 && (
@@ -233,7 +259,7 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
               <h2 className="mt-5 text-2xl font-semibold">{canEdit ? 'Start with yourself' : 'Nobody here yet'}</h2>
               <p className="mt-2 text-sm text-ink-soft">{canEdit ? 'Add one person, then grow the tree from their card: parents above, partner beside, children below.' : 'The owner has not added anyone to this tree yet.'}</p>
               {canEdit && (
-                <div className="mt-6 flex justify-center gap-2">
+                <div className="mt-6 flex flex-wrap justify-center gap-2">
                   <button className="btn-primary" onClick={() => setDialog({ kind: 'first' })}><UserPlus size={16} /> Add the first person</button>
                   <button className="btn-secondary" onClick={() => setAssistant(true)}><Sparkles size={15} /> Ask the assistant</button>
                 </div>
@@ -302,6 +328,7 @@ export function TreePage({ isPublic = false }: { isPublic?: boolean }) {
         </Modal>
       )}
       {dialog?.kind === 'share' && <ShareDialog treeId={treeId} treeName={data.tree.name} orgName={data.tree.orgName} role={role} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'ai' && <AiSettingsDialog onClose={() => setDialog(null)} onChanged={() => void reload()} owned={role === 'owner' ? { treeId, treeName: data.tree.name } : undefined} />}
       {dialog?.kind === 'activity' && <ActivityDialog treeId={treeId} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'delete' && (
         <Modal title="Delete this tree?" onClose={() => setDialog(null)}>

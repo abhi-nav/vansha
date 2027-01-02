@@ -9,8 +9,8 @@ import { openDb } from './db.js';
 import { loadEnv } from './env.js';
 
 // parents before children, so every reference exists when a row is inserted
-const TABLES = ['users', 'organizations', 'org_members', 'trees', 'tree_members', 'invites', 'people', 'relationships', 'activity'];
-const IDENTITY: Record<string, string> = { people: 'seq', relationships: 'seq', activity: 'id' };
+const TABLES = ['users', 'organizations', 'org_members', 'trees', 'tree_members', 'invites', 'people', 'relationships', 'activity', 'assistant_messages'];
+const IDENTITY: Record<string, string> = { people: 'seq', relationships: 'seq', activity: 'id', assistant_messages: 'id' };
 
 loadEnv(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const db = await openDb(process.env.DATABASE_URL || 'postgres://abhinav@127.0.0.1:5433/familytree');
@@ -35,6 +35,7 @@ try {
     await db.tx(async (q) => {
       if (await q.one('SELECT 1 FROM users LIMIT 1')) throw new Error('This database already has accounts, so nothing was imported.');
       for (const t of TABLES) {
+        if (!data.tables[t]) continue; // made by an older version
         await q.run(`INSERT INTO ${t} OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_recordset(NULL::${t}, $1::jsonb)`, [data.tables[t]]);
         if (IDENTITY[t]) await q.run(`SELECT setval(pg_get_serial_sequence('${t}', '${IDENTITY[t]}'), (SELECT COALESCE(MAX(${IDENTITY[t]}), 0) + 1 FROM ${t}), false)`);
       }

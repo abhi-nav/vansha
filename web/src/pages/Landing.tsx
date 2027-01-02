@@ -51,7 +51,7 @@ function DemoTree() {
 
 const features = [
   { icon: MousePointerClick, title: 'Add relatives from any card', text: 'Click a person and choose parent, partner, child or sibling. The link is drawn for you — no dragging lines around.' },
-  { icon: Sparkles, title: 'An assistant that guides you', text: 'It points out gaps, such as children with one parent recorded or people not yet connected. With your own OpenAI or Anthropic key, describe your family in a sentence and it adds them.' },
+  { icon: Sparkles, title: 'An assistant that guides you', text: 'It points out gaps, such as children with one parent recorded or people not yet connected. With your own OpenAI, Anthropic or OpenRouter key, describe your family in a sentence and it adds them.' },
   { icon: Share2, title: 'Share with the whole family', text: 'Invite relatives by email into your family space. Send a view-only public link to everyone else.' },
   { icon: Lock, title: 'You decide who can change things', text: 'Owners, editors and viewers. Change someone’s access or remove them at any time.' },
   { icon: FileUp, title: 'Bring your existing tree', text: 'Import a .json export, photos included, and carry on where you left off. Export a copy whenever you like.' },
@@ -161,7 +161,7 @@ export function Landing() {
               <p className="badge bg-clay-50 text-clay-600">Assistant</p>
               <h2 className="mt-4 text-4xl font-semibold">It notices what is missing, so you don’t have to.</h2>
               <p className="mt-4 text-ink-soft">
-                Open the assistant in any tree. It lists people who are not connected yet, children with only one parent recorded and names that appear twice, and fixes the simple ones in a click. Add an OpenAI or Anthropic key and you can type “my father is Hari, born 1955” and it adds him.
+                Open the assistant in any tree. It lists people who are not connected yet, children with only one parent recorded and names that appear twice, and fixes the simple ones in a click. Add an OpenAI, Anthropic or OpenRouter key and you can type “my father is Hari, born 1955” and it adds him.
               </p>
             </div>
             <div className="mx-auto w-full max-w-md space-y-3 rounded-2xl border border-sand-200 bg-paper p-5 shadow-card" aria-hidden>

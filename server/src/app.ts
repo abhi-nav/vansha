@@ -19,20 +19,25 @@ import {
   deleteRelationship,
   fullName,
   getPeople,
+  getPerson,
   getRels,
   lockTree,
   logActivity,
+  parsePersonPatch,
   personInput,
   personOut,
   relOut,
   relationInput,
+  relink,
+  relinkInput,
   updatePerson,
+  type RelRow,
   type Role,
 } from './trees.js';
 import { importTree } from './importer.js';
 import { runAssistant } from './assistant.js';
 import { emails, type Mailer } from './mailer.js';
-import { listModels, type Provider } from './providers.js';
+import { PROVIDERS, listModels, providerName, providerOfKey, type Provider } from './providers.js';
 import { createSecretBox } from './secrets.js';
 
 export interface AppConfig {
@@ -71,13 +76,8 @@ const signupBody = z.object({
 const loginBody = z.object({ email: z.string().trim().toLowerCase().email().max(200), password: z.string().min(1).max(200) });
 const treeBody = z.object({ name: z.string().trim().min(1, 'Give the tree a name').max(120), description: z.string().trim().max(1000).default(''), orgId: z.string().optional() });
 const inviteBody = z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200), role: z.enum(['editor', 'viewer']) });
-const chatBody = z.object({
-  messages: z
-    .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(4000) }))
-    .min(1)
-    .max(40)
-    .refine((m) => m[m.length - 1].role === 'user', 'The last message must come from the user'),
-});
+const chatBody = z.object({ message: z.string().trim().min(1, 'Type a message first').max(4000) });
+const CHAT_KEPT = 200;
 
 export function createApp(db: DB, config: AppConfig) {
   const app = express();
@@ -416,6 +416,11 @@ export function createApp(db: DB, config: AppConfig) {
       return fn(q);
     });
 
+  const linkText = async (q: Q, treeId: string, rel: RelRow) => {
+    const [a, b] = [fullName(await getPerson(q, treeId, rel.person1_id)), fullName(await getPerson(q, treeId, rel.person2_id))];
+    return rel.type === 'spouse' ? `${a} and ${b} as partners` : `${a} as parent of ${b}`;
+  };
+
   app.post('/api/trees/:treeId/people', auth, treeAccess('editor'), async (req, res) => {
     const r = req as AuthedRequest;
     const body = z.object({ person: personInput, relation: relationInput.optional() }).parse(req.body);
@@ -429,7 +434,7 @@ export function createApp(db: DB, config: AppConfig) {
 
   app.patch('/api/trees/:treeId/people/:personId', auth, treeAccess('editor'), async (req, res) => {
     const r = req as AuthedRequest;
-    const patch = personInput.partial().parse(req.body);
+    const patch = parsePersonPatch(req.body);
     const p = await edit(r.tree!.id, async (q) => {
       const updated = await updatePerson(q, r.tree!.id, String(req.params.personId), patch);
       await logActivity(q, r.tree!.id, r.user.id, 'updated person', fullName(updated));
@@ -452,17 +457,31 @@ export function createApp(db: DB, config: AppConfig) {
     const body = z.object({ type: z.enum(['parent_child', 'spouse']), person1Id: z.string(), person2Id: z.string() }).parse(req.body);
     const rel = await edit(r.tree!.id, async (q) => {
       const made = await addRelationship(q, r.tree!.id, body.type, body.person1Id, body.person2Id);
-      await logActivity(q, r.tree!.id, r.user.id, 'linked people', body.type === 'spouse' ? 'partners' : 'parent and child');
+      await logActivity(q, r.tree!.id, r.user.id, 'linked people', await linkText(q, r.tree!.id, made));
       return made;
     });
     res.status(201).json({ relationship: relOut(rel) });
   });
 
+  // correct a mistake: replace whatever links two people with the relationship that was meant
+  app.post('/api/trees/:treeId/relink', auth, treeAccess('editor'), async (req, res) => {
+    const r = req as AuthedRequest;
+    const body = relinkInput.parse(req.body);
+    const done = await edit(r.tree!.id, async (q) => {
+      const text = await relink(q, r.tree!.id, body.personId, body.otherId, body.as);
+      await logActivity(q, r.tree!.id, r.user.id, 'changed a link', text);
+      return text;
+    });
+    res.json({ ok: true, done });
+  });
+
   app.delete('/api/trees/:treeId/relationships/:relId', auth, treeAccess('editor'), async (req, res) => {
     const r = req as AuthedRequest;
     await edit(r.tree!.id, async (q) => {
+      const rel = (await getRels(q, r.tree!.id)).find((x) => x.id === req.params.relId);
+      const text = rel ? await linkText(q, r.tree!.id, rel) : '';
       await deleteRelationship(q, r.tree!.id, String(req.params.relId));
-      await logActivity(q, r.tree!.id, r.user.id, 'removed a link');
+      await logActivity(q, r.tree!.id, r.user.id, 'removed a link', text);
     });
     res.json({ ok: true });
   });
@@ -628,9 +647,10 @@ export function createApp(db: DB, config: AppConfig) {
   app.put('/api/ai/key', aiLimiter, auth, async (req, res) => {
     const userId = (req as AuthedRequest).user.id;
     const body = z
-      .object({ provider: z.enum(['openai', 'anthropic']), apiKey: z.string().trim().min(20, 'That key looks too short').max(400).regex(/^[\x21-\x7e]+$/, 'A key cannot contain spaces') })
+      .object({ provider: z.enum(PROVIDERS), apiKey: z.string().trim().min(20, 'That key looks too short').max(400).regex(/^[\x21-\x7e]+$/, 'A key cannot contain spaces') })
       .parse(req.body);
-    if (body.provider === 'openai' && body.apiKey.startsWith('sk-ant-')) throw new HttpError(400, 'That is an Anthropic key. Choose Anthropic instead.');
+    const looksLike = providerOfKey(body.apiKey);
+    if (looksLike && looksLike !== body.provider) throw new HttpError(400, `That is an ${providerName[looksLike]} key. Choose ${providerName[looksLike]} instead.`);
     const models = await listModels(body.provider, body.apiKey, doFetch);
     if (!models.length) throw new HttpError(400, 'This key works, but it has no access to a suitable text model.');
     await db.run(
@@ -649,7 +669,7 @@ export function createApp(db: DB, config: AppConfig) {
 
   app.patch('/api/ai/key', auth, async (req, res) => {
     const userId = (req as AuthedRequest).user.id;
-    const { model } = z.object({ model: z.string().regex(/^[\w.:-]{1,100}$/) }).parse(req.body);
+    const { model } = z.object({ model: z.string().regex(/^[\w.:/~-]{1,150}$/) }).parse(req.body);
     if (!(await db.run('UPDATE ai_keys SET model = $1, updated_at = now() WHERE user_id = $2', [model, userId]))) throw new HttpError(404, 'No AI key saved');
     res.json({ key: keyOut(await keyRow(userId)) });
   });
@@ -692,13 +712,36 @@ export function createApp(db: DB, config: AppConfig) {
     res.json({ shared: enabled });
   });
 
+  // a conversation is private to the person who had it, also from the tree's owner
+  app.get('/api/trees/:treeId/assistant/messages', auth, treeAccess('viewer'), async (req, res) => {
+    const r = req as AuthedRequest;
+    const rows = await db.rows('SELECT id, role, content, actions, note, created_at AS at FROM assistant_messages WHERE tree_id = $1 AND user_id = $2 ORDER BY id', [r.tree!.id, r.user.id]);
+    res.json({ messages: rows });
+  });
+
+  app.delete('/api/trees/:treeId/assistant/messages', auth, treeAccess('viewer'), async (req, res) => {
+    const r = req as AuthedRequest;
+    await db.run('DELETE FROM assistant_messages WHERE tree_id = $1 AND user_id = $2', [r.tree!.id, r.user.id]);
+    res.json({ ok: true });
+  });
+
   app.post('/api/trees/:treeId/assistant', aiLimiter, auth, treeAccess('viewer'), async (req, res) => {
     const r = req as AuthedRequest;
-    const { messages } = chatBody.parse(req.body);
+    const { message } = chatBody.parse(req.body);
     const k = await keyFor(r.tree!.id, r.user.id);
-    const out = await runAssistant(db, appName, r.tree!, r.user.id, r.treeRole!, messages, {
+    const earlier = await db.rows<{ role: 'user' | 'assistant'; content: string }>(
+      'SELECT role, content FROM (SELECT id, role, content FROM assistant_messages WHERE tree_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT 16) x ORDER BY id',
+      [r.tree!.id, r.user.id],
+    );
+    const out = await runAssistant(db, appName, r.tree!, r.user.id, r.treeRole!, [...earlier, { role: 'user', content: message }], {
       ai: k ? { provider: k.row.provider, model: k.row.model, key: openKey(k.row, k.source === 'own') } : undefined,
       fetchImpl: doFetch,
+    });
+    // question and answer are kept together, so a failed request leaves nothing half-said
+    await db.tx(async (q) => {
+      await q.run("INSERT INTO assistant_messages (tree_id, user_id, role, content) VALUES ($1,$2,'user',$3)", [r.tree!.id, r.user.id, message]);
+      await q.run("INSERT INTO assistant_messages (tree_id, user_id, role, content, actions, note) VALUES ($1,$2,'assistant',$3,$4,$5)", [r.tree!.id, r.user.id, out.reply, JSON.stringify(out.actions), out.note ?? '']);
+      await q.run('DELETE FROM assistant_messages WHERE tree_id = $1 AND user_id = $2 AND id <= (SELECT id FROM assistant_messages WHERE tree_id = $1 AND user_id = $2 ORDER BY id DESC OFFSET $3 LIMIT 1)', [r.tree!.id, r.user.id, CHAT_KEPT]);
     });
     res.json(out);
   });

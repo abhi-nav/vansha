@@ -62,14 +62,17 @@ const app = createApp(db, {
 });
 
 const port = Number(process.env.PORT) || 4000;
-const server = app.listen(port, () => {
+// on the server only nginx may reach it: LISTEN_HOST is 127.0.0.1 there
+const host = process.env.LISTEN_HOST;
+const started = () => {
   console.log(`Vansha API listening on http://localhost:${port}`);
   if (!mailer.enabled) return console.log('Email: SMTP is not configured, so messages are printed here instead of sent');
   mailer
     .verify()
     .then(() => console.log(`Email: signed in to ${process.env.SMTP_HOST}, ready to send`))
     .catch((e) => console.error(`Email: ${process.env.SMTP_HOST} refused the connection or sign-in, so nothing will be sent.\n${mailHint(e)}`));
-});
+};
+const server = host ? app.listen(port, host, started) : app.listen(port, started);
 
 const stop = () => server.close(() => void db.close().finally(() => process.exit(0)));
 process.on('SIGINT', stop);

@@ -64,15 +64,15 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
   }, []);
   // drawn at the top of the page, so a dialog opened from a side panel still covers everything
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-4 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`animate-pop my-8 w-full ${wide ? 'max-w-2xl' : 'max-w-md'} rounded-2xl bg-white shadow-pop`}>
-        <div className="flex items-center justify-between border-b border-sand-200 px-6 py-4">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <button data-close onClick={onClose} className="rounded-lg p-1.5 text-ink-mute hover:bg-sand-100 hover:text-ink" aria-label="Close">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-2 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`animate-pop my-2 w-full sm:my-8 ${wide ? 'max-w-2xl' : 'max-w-md'} rounded-2xl bg-white shadow-pop`}>
+        <div className="flex items-center justify-between gap-3 border-b border-sand-200 px-4 py-3 sm:px-6 sm:py-4">
+          <h2 className="min-w-0 truncate text-lg font-semibold">{title}</h2>
+          <button data-close onClick={onClose} className="shrink-0 rounded-lg p-2.5 sm:p-1.5 text-ink-mute hover:bg-sand-100 hover:text-ink" aria-label="Close">
             <X size={18} />
           </button>
         </div>
-        <div className="px-6 py-5">{children}</div>
+        <div className="px-4 py-4 sm:px-6 sm:py-5">{children}</div>
       </div>
     </div>,
     document.body,

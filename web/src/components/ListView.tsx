@@ -86,7 +86,7 @@ export function ListView({ people, relationships, selectedId, highlightIds, onSe
   );
 
   return (
-    <div ref={box} className={`h-full overflow-auto bg-paper p-4 sm:p-6 ${selectedId ? 'lg:pr-[400px]' : ''}`}>
+    <div ref={box} className={`h-full overflow-auto bg-paper p-3 sm:p-6 ${selectedId ? 'max-sm:pb-[70vh] lg:pr-[400px]' : ''}`}>
       <div className="mx-auto max-w-5xl">
         <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Filter people">
           {(Object.keys(labels) as Show[]).map((k) => (

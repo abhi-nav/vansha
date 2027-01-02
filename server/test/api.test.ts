@@ -34,6 +34,10 @@ before(async () => {
       const key = init.headers['x-api-key'] ?? init.headers.authorization?.replace('Bearer ', '');
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
       if (key.includes('revoked')) return json({ error: { code: 'invalid_api_key', message: `Incorrect API key provided: ${key}` } }, 401);
+      if (url.endsWith('openrouter.ai/api/v1/models/user')) {
+        const m = (id: string, tools = true, out = ['text']) => ({ id, supported_parameters: tools ? ['tools'] : [], architecture: { output_modalities: out } });
+        return json({ data: [m('z-ai/glm-9:free'), m('~anthropic/claude-sonnet-latest'), m('old/no-tools', false), m('x/draws', true, ['text', 'image']), m('openai/gpt-6.3-astra:batch')] });
+      }
       if (url.includes('/models')) {
         return json({ data: (url.includes('openai') ? ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-sol-2026-11-17', 'gpt-4o', 'gpt-image-2', 'whisper-1'] : ['claude-opus-5-6', 'claude-sonnet-5-6']).map((id) => ({ id })) });
       }
@@ -141,6 +145,32 @@ test('build a tree: relatives, validation, insights', async () => {
 
   assert.equal((await a('PATCH', `/api/trees/${tree}/people/${kid}`, { birthDate: '2015', isLiving: true })).json.person.birthDate, '2015');
   assert.equal((await a('PATCH', `/api/trees/${tree}/people/${kid}`, { photo: 'javascript:alert(1)' })).status, 400);
+  // a partial edit leaves the other fields alone
+  await a('PATCH', `/api/trees/${tree}/people/${kid}`, { notes: 'likes kites', isLiving: false, gender: 'male' });
+  const edited = (await a('PATCH', `/api/trees/${tree}/people/${kid}`, { occupation: 'Pilot' })).json.person;
+  assert.deepEqual([edited.lastName, edited.birthDate, edited.notes, edited.isLiving, edited.gender, edited.occupation], ['Paudel', '2015', 'likes kites', false, 'male', 'Pilot']);
+
+  // fixing a mistake: Indra was entered as Asha's child (with Asha's partner as the other parent) but is her sister
+  const relink = (personId: string, otherId: string, as: string) => a('POST', `/api/trees/${tree}/relink`, { personId, otherId, as });
+  const husband = await add(person('Ram'), { type: 'partner', toPersonId: me });
+  const indra = await add(person('Indra'), { type: 'child', toPersonId: me, otherParentId: husband });
+  const parentsNow = async (id: string) => ((await a('GET', `/api/trees/${tree}`)).json.relationships as any[]).filter((r) => r.type === 'parent_child' && r.person2Id === id).map((r) => r.person1Id).sort();
+  let fixed = await relink(indra, me, 'sibling');
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.json));
+  assert.deepEqual(await parentsNow(indra), [dad, mum].sort(), 'takes over the same parents');
+  assert.equal((await relink(indra, me, 'sibling')).status, 409, 'already siblings');
+  // and back again: a sibling who is really a child
+  assert.equal((await relink(indra, me, 'child')).status, 200);
+  assert.deepEqual(await parentsNow(indra), [me]);
+  // the other way round, asked from the parent's side
+  assert.equal((await relink(me, indra, 'sibling')).status, 200);
+  assert.deepEqual(await parentsNow(indra), [dad, mum].sort());
+  // a refused change keeps the old link: Ram has no parents, so Nanu cannot become his sibling
+  assert.equal((await link('parent_child', husband, kid)).status, 201);
+  assert.equal((await relink(kid, husband, 'sibling')).status, 400);
+  assert.deepEqual(await parentsNow(kid), [me, husband].sort());
+  assert.equal((await relink(kid, kid, 'sibling')).status, 400);
+  for (const id of [indra, husband]) assert.equal((await a('DELETE', `/api/trees/${tree}/people/${id}`)).status, 200);
   assert.equal((await a('DELETE', `/api/trees/${tree}/people/${sib}`)).status, 200);
   t = (await a('GET', `/api/trees/${tree}`)).json;
   assert.equal(t.people.length, 4);
@@ -261,13 +291,13 @@ test('assistant: uses tools for editors, is read-only for viewers', async () => 
       stop_reason: 'tool_use',
       content: [
         { type: 'text', text: 'Adding your father.' },
-        { type: 'tool_use', id: 't1', name: 'add_person', input: { first_name: 'Hari', last_name: 'Paudel', gender: 'male', birth_date: '1955', relation_type: 'parent', relative_id: meId } },
-        { type: 'tool_use', id: 't2', name: 'link_people', input: { type: 'spouse', person1_id: meId, person2_id: 'does-not-exist' } },
+        { type: 'tool_use', id: 't1', name: 'add_person', input: { first_name: 'Hari', last_name: 'Paudel', gender: 'male', birth_date: '1955', relation_type: 'parent', relative_id: meId, relative_name: 'Asha' } },
+        { type: 'tool_use', id: 't2', name: 'link_people', input: { type: 'spouse', person1_id: meId, person1_name: 'Asha Paudel', person2_id: 'does-not-exist', person2_name: 'Ghost' } },
       ],
     },
     { stop_reason: 'end_turn', content: [{ type: 'text', text: 'I added Hari Paudel as your father.' }] },
   ];
-  const r = await owner('POST', `/api/trees/${tree}/assistant`, { messages: [{ role: 'user', content: 'My father is Hari Paudel, born 1955' }] });
+  const r = await owner('POST', `/api/trees/${tree}/assistant`, { message: 'My father is Hari Paudel, born 1955' });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.deepEqual([r.json.mode, r.json.changed, r.json.reply], ['ai', true, 'I added Hari Paudel as your father.']);
   assert.ok(aiCalls[0].system.includes(meId) && aiCalls[0].tools.length === 3 && aiCalls[0].key === ANT_KEY);
@@ -289,7 +319,7 @@ test('assistant: uses tools for editors, is read-only for viewers', async () => 
     { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't9', name: 'add_person', input: { first_name: 'Intruder' } }] },
     { stop_reason: 'end_turn', content: [{ type: 'text', text: 'You have view-only access.' }] },
   ];
-  const v = await viewer('POST', `/api/trees/${tree}/assistant`, { messages: [{ role: 'user', content: 'add Intruder' }] });
+  const v = await viewer('POST', `/api/trees/${tree}/assistant`, { message: 'add Intruder' });
   assert.deepEqual([v.status, v.json.changed], [200, false]);
   assert.equal(aiCalls[0].tools, undefined);
   assert.equal((await owner('GET', `/api/trees/${tree}`)).json.people.length, 2);
@@ -340,7 +370,7 @@ test('AI keys: personal, encrypted, and shared only when the owner says so', asy
     const inv = (await owner('POST', `/api/trees/${t}/invites`, { email: 'edi@example.com', role: 'editor' })).json.invite;
     assert.equal((await ed('POST', `/api/invites/${inv.token}/accept`)).status, 200);
   }
-  const ask = (who: typeof owner, t = tree) => who('POST', `/api/trees/${t}/assistant`, { messages: [{ role: 'user', content: 'hello there' }] });
+  const ask = (who: typeof owner, t = tree) => who('POST', `/api/trees/${t}/assistant`, { message: 'hello there' });
   const status = async (who: typeof owner, t = tree) => (await who('GET', `/api/trees/${t}/assistant`)).json;
   const say = (text: string) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
 
@@ -397,10 +427,10 @@ test('OpenAI: model list is filtered, tools round-trip through the Responses API
   const fn = (call_id: string, args: string) => ({ type: 'function_call', id: `fc_${call_id}`, call_id, name: 'add_person', arguments: args });
   aiCalls = [];
   aiScript = [
-    { status: 'completed', output: [reasoning, fn('c1', JSON.stringify({ first_name: 'Hari', relation_type: 'parent', relative_id: meId })), fn('c2', '{broken')] },
+    { status: 'completed', output: [reasoning, fn('c1', JSON.stringify({ first_name: 'Hari', relation_type: 'parent', relative_id: meId, relative_name: 'Asha' })), fn('c2', '{broken')] },
     { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Added Hari.' }] }] },
   ];
-  const r = await u('POST', `/api/trees/${tree}/assistant`, { messages: [{ role: 'user', content: 'My father is Hari' }] });
+  const r = await u('POST', `/api/trees/${tree}/assistant`, { message: 'My father is Hari' });
   assert.deepEqual([r.json.reply, r.json.changed], ['Added Hari.', true]);
   const [first, second] = aiCalls;
   assert.ok(first.url.endsWith('/v1/responses') && first.model === 'gpt-6-luna' && first.store === false && first.instructions.includes(meId));
@@ -409,4 +439,110 @@ test('OpenAI: model list is filtered, tools round-trip through the Responses API
   const outs = second.input.filter((i: any) => i.type === 'function_call_output');
   assert.deepEqual(outs.map((o: any) => [o.call_id, o.output.startsWith('Error')]), [['c1', false], ['c2', true]]);
   assert.deepEqual((await u('GET', `/api/trees/${tree}`)).json.people.map((p: any) => p.firstName), ['Asha', 'Hari']);
+});
+
+test('OpenRouter: key check, model list, tool calls and errors hidden in a 200', async () => {
+  const KEY = 'sk-or-v1-test-00000000000000-ROUT';
+  const u = client();
+  await u('POST', '/api/auth/signup', { name: 'Router', email: 'router@example.com', password: 'longenough1' });
+  const tree = (await u('POST', '/api/trees', { name: 'Router tree' })).json.id;
+  const meId = (await u('POST', `/api/trees/${tree}/people`, { person: person('Asha') })).json.person.id;
+
+  assert.equal((await u('PUT', '/api/ai/key', { provider: 'openrouter', apiKey: OAI_KEY })).status, 400, 'a key from elsewhere');
+  assert.match((await u('PUT', '/api/ai/key', { provider: 'openai', apiKey: KEY })).json.error, /OpenRouter/);
+  const saved = (await u('PUT', '/api/ai/key', { provider: 'openrouter', apiKey: KEY })).json;
+  assert.deepEqual(saved.models, ['~anthropic/claude-sonnet-latest', 'z-ai/glm-9:free'], 'only text models with tools');
+  assert.equal((await u('PATCH', '/api/ai/key', { model: 'z-ai/glm-9:free' })).json.key.model, 'z-ai/glm-9:free');
+
+  const ask = () => u('POST', `/api/trees/${tree}/assistant`, { message: 'My father is Hari' });
+  const reply = (message: unknown) => ({ choices: [{ finish_reason: 'stop', message }] });
+  const details = [{ type: 'reasoning.encrypted', data: 'abc' }];
+  const tool_calls = [
+    { id: 'c1', type: 'function', function: { name: 'add_person', arguments: JSON.stringify({ first_name: 'Hari', relation_type: 'parent', relative_id: meId, relative_name: 'Asha' }) } },
+    { id: 'c2', type: 'function', function: { name: 'add_person', arguments: '{broken' } },
+  ];
+  aiCalls = [];
+  aiScript = [reply({ role: 'assistant', content: null, tool_calls, reasoning_details: details }), reply({ role: 'assistant', content: 'Added Hari.' })];
+  const r = await ask();
+  assert.deepEqual([r.json.reply, r.json.changed, r.json.mode], ['Added Hari.', true, 'ai']);
+  const [first, second] = aiCalls;
+  assert.ok(first.url === 'https://openrouter.ai/api/v1/chat/completions' && first.key === KEY && first.model === 'z-ai/glm-9:free');
+  assert.ok(first.messages[0].role === 'system' && first.tools[0].function.name === 'add_person');
+  assert.deepEqual(second.messages[2], { role: 'assistant', content: null, tool_calls, reasoning_details: details });
+  assert.deepEqual(second.messages.slice(3).map((m: any) => [m.role, m.tool_call_id, m.content.startsWith('Error')]), [['tool', 'c1', false], ['tool', 'c2', true]]);
+
+  aiScript = [{ error: { code: 402, message: 'x' } }];
+  assert.match((await ask()).json.error, /no credit/);
+  aiScript = [{ choices: [{ finish_reason: 'error', message: { content: 'par' }, error: { code: 502, message: 'x' } }] }];
+  assert.equal((await ask()).status, 502);
+});
+
+test('a database made before OpenRouter was added is upgraded on start', async () => {
+  await db.run("ALTER TABLE ai_keys DROP CONSTRAINT ai_keys_provider_check");
+  await db.run("DELETE FROM ai_keys WHERE provider = 'openrouter'");
+  await db.run("ALTER TABLE ai_keys ADD CONSTRAINT ai_keys_provider_check CHECK (provider IN ('openai','anthropic'))");
+  await (await openDb(DATABASE_URL, { schema })).close();
+  const u = client();
+  await u('POST', '/api/auth/login', { email: 'router@example.com', password: 'longenough1' });
+  assert.equal((await u('PUT', '/api/ai/key', { provider: 'openrouter', apiKey: 'sk-or-v1-test-00000000000000-ROUT' })).status, 200);
+});
+
+test('assistant: a wrong id is refused, real changes are listed, false claims are flagged, chat is kept', async () => {
+  const u = client();
+  await u('POST', '/api/auth/signup', { name: 'Abhinav', email: 'abhi@example.com', password: 'longenough1' });
+  await u('PUT', '/api/ai/key', { provider: 'anthropic', apiKey: ANT_KEY });
+  const tree = (await u('POST', '/api/trees', { name: 'Smita' })).json.id;
+  const add = async (n: string, relation?: unknown) => (await u('POST', `/api/trees/${tree}/people`, { person: person(n), relation })).json.person.id as string;
+  const prakash = await add('Prakash');
+  const nirmala = await add('Nirmala', { type: 'partner', toPersonId: prakash });
+  const abhinav = await add('Abhinav', { type: 'child', toPersonId: prakash });
+  const get = async () => (await u('GET', `/api/trees/${tree}`)).json;
+  const ask = async (message: string) => (await u('POST', `/api/trees/${tree}/assistant`, { message })).json;
+  const use = (name: string, input: unknown) => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name, input }] });
+  const say = (text: string) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
+
+  // the real mistake: Nirmala's id, Smita's name, and a cheerful claim of success
+  const link = { type: 'spouse', person1_id: nirmala, person2_id: abhinav, person2_name: 'Abhinav Paudel' };
+  aiCalls = [];
+  aiScript = [use('link_people', { ...link, person1_name: 'Smita Neupane' }), say("I've linked Smita Neupane as the partner of Abhinav Paudel.")];
+  let r = await ask('Put Smita Neupane as a partner to Abhinav');
+  assert.deepEqual([r.changed, r.actions, !!r.note], [false, [], true]);
+  assert.match(aiCalls[1].messages.at(-1).content[0].content, /belongs to Nirmala Paudel, not to Smita Neupane.*add_person/);
+  // even with the matching name, a parent's partner is questioned
+  aiScript = [use('link_people', { ...link, person1_name: 'Nirmala' }), say('Did you mean someone else?')];
+  r = await ask('link them');
+  assert.deepEqual([r.changed, r.note], [false, undefined]);
+  assert.equal((await get()).relationships.length, 2);
+
+  // done properly: the server lists what happened
+  aiScript = [use('add_person', { first_name: 'Smita', last_name: 'Neupane', relation_type: 'partner', relative_id: abhinav, relative_name: 'Abhinav Paudel' }), say('Smita is now in the tree.')];
+  r = await ask('Smita Neupane is his wife');
+  assert.equal(r.actions[0].text, 'Added Smita Neupane as partner of Abhinav Paudel');
+  assert.equal(r.actions[0].undo.kind, 'person');
+  assert.equal((await get()).people.length, 4);
+
+  // the conversation is stored, sent along next time, private, and can be cleared
+  const chat = (await u('GET', `/api/trees/${tree}/assistant/messages`)).json.messages;
+  assert.deepEqual([chat.length, chat[0].content, chat[5].actions.length, chat[1].note !== ''], [6, 'Put Smita Neupane as a partner to Abhinav', 1, true]);
+  aiCalls = [];
+  aiScript = [say('Yes.')];
+  await ask('Is she there?');
+  assert.equal(aiCalls[0].messages.length, 7);
+  const inv = (await db.one<{ id: string }>("SELECT id FROM users WHERE email = 'asha@example.com'"))!;
+  await db.run("INSERT INTO tree_members (tree_id, user_id, role) VALUES ($1,$2,'viewer')", [tree, inv.id]);
+  const other = client();
+  await other('POST', '/api/auth/login', { email: 'asha@example.com', password: 'longenough1' });
+  assert.deepEqual((await other('GET', `/api/trees/${tree}/assistant/messages`)).json.messages, []);
+  await u('DELETE', `/api/trees/${tree}/assistant/messages`);
+  assert.equal((await u('GET', `/api/trees/${tree}/assistant/messages`)).json.messages.length, 0);
+
+  // a wrong link that is already there is pointed out, together with the link to remove
+  await u('POST', `/api/trees/${tree}/relationships`, { type: 'spouse', person1Id: nirmala, person2Id: abhinav });
+  const odd = (await u('GET', `/api/trees/${tree}/insights`)).json.insights.filter((i: any) => i.kind === 'odd_partner');
+  assert.equal(odd.length, 1);
+  assert.match(odd[0].title, /Abhinav Paudel and Nirmala Paudel/);
+  assert.equal((await u('POST', `/api/trees/${tree}/relationships`, { type: 'parent_child', person1Id: nirmala, person2Id: abhinav })).status, 400);
+  assert.equal((await u('DELETE', `/api/trees/${tree}/relationships/${odd[0].relId}`)).status, 200);
+  const last = (await u('GET', `/api/trees/${tree}/activity`)).json.activity[0];
+  assert.ok(last.action === 'removed a link' && last.detail.includes('Nirmala Paudel') && last.detail.includes('as partners'));
 });

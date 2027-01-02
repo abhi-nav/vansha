@@ -99,7 +99,7 @@ export function OutlineView({ people, relationships, selectedId, highlightIds, o
   };
 
   return (
-    <div ref={box} className={`h-full overflow-auto bg-paper p-4 sm:p-6 ${selectedId ? 'lg:pr-[400px]' : ''}`}>
+    <div ref={box} className={`h-full overflow-auto bg-paper p-3 sm:p-6 ${selectedId ? 'max-sm:pb-[70vh] lg:pr-[400px]' : ''}`}>
       <div className="mx-auto max-w-4xl">
         {foldable.length > 0 && (
           <div className="mb-3 flex gap-4 text-xs font-medium text-forest-600">

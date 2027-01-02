@@ -6,7 +6,8 @@ import { fullName, lifespan, type Person, type Relationship } from '../types';
 import { Avatar } from './ui';
 
 export interface CanvasHandle {
-  centerOn: (id: string) => void;
+  /** `upper` puts the card near the top (for when a sheet covers the lower part); `keepZoom` leaves the zoom as it is */
+  centerOn: (id: string, opts?: { upper?: boolean; keepZoom?: boolean }) => void;
   fit: () => void;
 }
 export type CanvasMode = 'tree' | 'sideways' | 'circle';
@@ -118,13 +119,13 @@ export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas({ 
     ref,
     () => ({
       fit: () => glide(fitView(MIN_K)),
-      centerOn: (id) => {
+      centerOn: (id, opts) => {
         const p = layout.pos.get(id);
         const el = box.current;
         if (!p || !el) return;
         glide((v) => {
-          const k = Math.max(v.k, 0.85);
-          return { k, x: el.clientWidth / 2 - (p.x + layout.cardW / 2) * k, y: el.clientHeight / 2 - (p.y + layout.cardH / 2) * k };
+          const k = opts?.keepZoom ? v.k : Math.max(v.k, 0.85);
+          return { k, x: el.clientWidth / 2 - (p.x + layout.cardW / 2) * k, y: el.clientHeight * (opts?.upper ? 0.16 : 0.5) - (p.y + layout.cardH / 2) * k };
         });
       },
     }),
@@ -275,7 +276,7 @@ export const TreeCanvas = forwardRef<CanvasHandle, Props>(function TreeCanvas({ 
 
       <MiniMap layout={layout} view={view} size={size} selectedId={selectedId} onJump={(x, y) => glide((v) => ({ ...v, x: size.w / 2 - x * v.k, y: size.h / 2 - y * v.k }))} />
 
-      <div data-nopan className="absolute bottom-4 left-4 flex cursor-default items-center gap-0.5 rounded-xl border border-sand-200 bg-white p-1 shadow-card">
+      <div data-nopan className="absolute bottom-3 left-3 flex cursor-default sm:bottom-4 sm:left-4 items-center gap-0.5 rounded-xl border border-sand-200 bg-white p-1 shadow-card">
         <button className="rounded-lg p-2 text-ink-soft hover:bg-sand-100" onClick={() => zoomButton(1 / 1.3)} aria-label="Zoom out">
           <Minus size={16} />
         </button>

@@ -56,11 +56,12 @@ export interface Me {
 }
 
 export interface Insight {
-  kind: 'empty' | 'second_parent' | 'unconnected' | 'missing_dates' | 'duplicates';
+  kind: 'empty' | 'odd_partner' | 'second_parent' | 'unconnected' | 'missing_dates' | 'duplicates';
   title: string;
   detail: string;
   personIds: string[];
   parentId?: string;
+  relId?: string;
 }
 
 export type RelationKind = 'parent' | 'partner' | 'child' | 'sibling';
